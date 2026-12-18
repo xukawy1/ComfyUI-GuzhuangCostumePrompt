@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+
+# 备份文件
+*.bak
+*.bak.*
+*.bak_*
+*~
+*.swp
+
+# 虚拟环境
+venv/
+env/
+.venv/
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.iml
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ComfyUI 运行时产物
+*.log
+output/
+temp/
