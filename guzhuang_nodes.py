@@ -43,6 +43,9 @@ ELEMENT_MODE_RANDOM = "随机造型（全局N款）"
 ELEMENT_MODE_FIRST = "单类单款"
 ELEMENT_MODES = [ELEMENT_MODE_MIX, ELEMENT_MODE_ALL, ELEMENT_MODE_RANDOM, ELEMENT_MODE_FIRST]
 
+# v5.4 拍摄角度（机位/人物朝向；单选，追加控件保证旧工作流零迁移）
+ANGLE_AUTO = "自动（不指定）"
+
 # v4.2 视频提示词模块
 VIDEO_AUTO = "自动（按关键词匹配）"
 VIDEO_OUTPUT_NONE = "不生成（仅图片提示词）"
@@ -771,6 +774,9 @@ class GuzhuangCostumePrompt:
                 "追加英文": ("STRING", {"multiline": True, "default": "", "advanced": True}),
                 "追加负面词": ("STRING", {"multiline": True, "default": "", "advanced": True}),
                 # v4.4：视频能力已独立到「古装视频提示词」节点，本节点专注图片
+                # v5.4：拍摄角度追加在 optional 末尾，旧工作流 widgets_values 索引零迁移。
+                "拍摄角度": (_angle_names(), {"default": ANGLE_AUTO,
+                                          "tooltip": "机位/人物朝向：正面/左右侧面/45°侧/俯拍/仰拍/过肩/荷兰角等；选后人物按该角度生成。"}),
             },
         }
 
@@ -783,7 +789,7 @@ class GuzhuangCostumePrompt:
     def generate(self, 关键词="", 时代分类=ERA_AUTO, 预设角色=AUTO_PRESET, 脸型=FACE_AUTO,
                  风格=STYLE_WRITE, 景别="半身特写", 细节程度="详细", 布光=LIGHT_AUTO,
                  输出语言="中英双语", 服饰元素="", 元素分类=ELEMENT_AUTO, 组合模式=ELEMENT_MODE_MIX,
-                 随机数量=3, 随机种子=0, 人像参考图=None, 服饰参考图=None,
+                 随机数量=3, 随机种子=0, 拍摄角度=ANGLE_AUTO, 人像参考图=None, 服饰参考图=None,
                  追加中文="", 追加英文="", 追加负面词="", **kwargs):
         manual = kwargs.get("提示词预览（可修改）", kwargs.get("提示词预览", "")) or ""
         colors = _analyze_colors(服饰参考图) if 服饰参考图 is not None else []
@@ -799,7 +805,7 @@ class GuzhuangCostumePrompt:
             negative_extra=追加负面词, manual_cn=manual,
             ref_cn=ref_cn, ref_en=ref_en,
             elements=服饰元素, element_classify=元素分类, element_mode=组合模式,
-            element_random_count=随机数量, seed=随机种子,
+            element_random_count=随机数量, seed=随机种子, angle=拍摄角度,
         )
         return (res["positive_cn"], res["positive_en"], res["negative"], res["info"],
                 人像参考图, 服饰参考图)
@@ -820,6 +826,48 @@ def _keywords_hint(p):
 def _element_names():
     d = _load()
     return [ELEMENT_AUTO] + [o.get("name", k) for k, o in d.get("elements", {}).items()]
+
+
+# ---------------- v5.4 拍摄角度：机位方向 / 俯仰角度 / 特殊视角 ----------------
+def _angle_names():
+    d = _load()
+    return [ANGLE_AUTO] + list(d.get("angle_mods", {}).keys())
+
+
+def _angle_prompt_parts(angle=ANGLE_AUTO, keywords=""):
+    """解析拍摄角度 -> (中文片段, 英文片段, 角度名)。
+    - 显式控件值优先；为 ANGLE_AUTO 时退而用关键词/别名匹配。
+    - 返回 ('', '', '') 表示不注入角度。
+    """
+    d = _load()
+    mods = d.get("angle_mods", {})
+    if not mods:
+        return "", "", ""
+    key = ""
+    if angle and angle != ANGLE_AUTO and angle in mods:
+        key = angle
+        source = "widget"
+    else:
+        kw = keywords or ""
+        best, score = "", 0
+        for name, obj in mods.items():
+            s = 0
+            if name in kw:
+                s += 3
+            for a in obj.get("aliases", []):
+                if a and a in kw:
+                    s += 2
+            if s > score:
+                best, score = name, s
+        if best:
+            key = best
+            source = "keyword"
+    if not key:
+        return "", "", ""
+    obj = mods[key]
+    cn = (obj.get("cn") or "").strip()
+    en = (obj.get("en") or "").strip()
+    return cn, en, key
 
 
 def _match_elements(elements_text="", classify="", mode=ELEMENT_MODE_MIX, random_count=3, seed=0):
@@ -1088,7 +1136,7 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
                  extra_cn="", extra_en="", negative_extra="", manual_cn="",
                  ref_cn="", ref_en="",
                  elements="", element_classify=ELEMENT_AUTO, element_mode=ELEMENT_MODE_MIX,
-                 element_random_count=3, seed=0,
+                 element_random_count=3, seed=0, angle=ANGLE_AUTO,
                  video_output=VIDEO_AUTO, video_template=VIDEO_AUTO, video_camera=CAMERA_AUTO,
                  video_motion="无", video_duration="8 秒",
                  video_cn="", video_en="", video_negative_extra=""):
@@ -1104,6 +1152,9 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
     # v4.0 服饰元素匹配（多分类/融合/随机），独立于预设
     elem = _match_elements(elements, element_classify, element_mode, element_random_count, seed)
     elem_cn, elem_en, elem_names = _element_prompt_parts(elem)
+
+    # v5.4 拍摄角度：显式控件优先，其次关键词别名匹配
+    angle_cn, angle_en, angle_key = _angle_prompt_parts(angle, keywords)
 
     # 选预设
     p = None
@@ -1161,6 +1212,8 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
     focus_cn = _role_focus_cn(p, strip_outfit=_hit_outfit)
     cn_parts = [prefix_cn + focus_cn + base_cn + "。"]
     mods_cn = []
+    if angle_cn:
+        mods_cn.append("拍摄角度：" + angle_cn)
     if face_obj:
         mods_cn.append("脸型：" + face_obj["cn"])
     if m["color"]:
@@ -1192,6 +1245,8 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
     # English
     en_parts = [prefix_en + base_en + "."]
     mods_en = []
+    if angle_en:
+        mods_en.append("camera angle: " + angle_en)
     if face_obj:
         mods_en.append("face shape: " + face_obj["en"])
     if m["color"]:
@@ -1276,6 +1331,7 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
         "light": light_key or "",
         "style": style,
         "shot": shot,
+        "angle": angle_key,
         "detail": detail,
         "manual_cn": manual,
         "manual_stale": manual_stale,
@@ -1307,6 +1363,7 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
         "source": source,
         "face": face_key or "",
         "light": light_key or "",
+        "angle": angle_key,
         "aliases": list(p.get("aliases", [])),
         "keywords_hint": kw_hint,
         "manual": manual,
@@ -1395,7 +1452,7 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
                        detail="详细", light=LIGHT_AUTO, output_lang="中英双语",
                        layout=GROUP_LAYOUT_AUTO, link=GROUP_LINK_AUTO, link_seed=0,
                        characters=None, extra_cn="", extra_en="", negative_extra="",
-                       manual_cn="", blend=BLEND_AUTO):
+                       manual_cn="", blend=BLEND_AUTO, angle=ANGLE_AUTO):
     """多人场景提示词：N 个角色各自预设/服饰/关键词 -> 统一构图 + 衔接动作 -> 中英文。"""
     count = max(1, min(int(count or 1), GROUP_MAX))
     d = _load()
@@ -1415,6 +1472,9 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
     rng = random.Random(link_seed) if link_seed else random.Random()
 
     # 逐个角色生成描述
+    # v5.4 拍摄角度：作用于整幅画面的机位/视角（显式控件优先，其次关键词别名）
+    angle_cn, angle_en, angle_key = _angle_prompt_parts(angle, keywords)
+
     chars = []
     for i in range(count):
         c = characters[i] if i < len(characters) else {}
@@ -1499,6 +1559,8 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
         _label_sets_cn[count] = [_extra_pos[i % len(_extra_pos)] for i in range(count)]
     label_cn = _label_sets_cn.get(count, ["人物%d" % (i + 1) for i in range(count)])
     cn_parts = [prefix_cn + head_cn + "，" + (blend_cn + "，" if blend_cn else "") + (layout_cn + "，" if layout_cn else "")]
+    if angle_cn:
+        cn_parts.append("拍摄角度：" + angle_cn + "。")
     seg_cn = []
     for i, ch in enumerate(chars):
         lbl = label_cn[i] if i < len(label_cn) else ("人物%d" % (i + 1))
@@ -1531,6 +1593,8 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
         _label_sets_en[count] = [_extra_pos_en[i % len(_extra_pos_en)] for i in range(count)]
     label_en = _label_sets_en.get(count, ["figure %d" % (i + 1) for i in range(count)])
     en_parts = [prefix_en + head_en + " " + (blend_en + ", " if blend_en else "") + (layout_en + ", " if layout_en else "")]
+    if angle_en:
+        en_parts.append("Camera angle: " + angle_en + ".")
     seg_en = []
     for i, ch in enumerate(chars):
         lbl = label_en[i] if i < len(label_en) else ("figure %d" % (i + 1))
@@ -1598,6 +1662,7 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
         "characters": [{"preset": ch["preset"], "matched": ch["matched"],
                         "source": ch["source"], "elements": ch["elements"]} for ch in chars],
         "style": style, "shot": shot, "detail": detail, "light": light,
+        "angle": angle_key,
         "manual_cn": bool(manual_cn and manual_cn.strip()),
     }
     return {
@@ -1644,6 +1709,9 @@ class GuzhuangGroupPrompt:
         # v8.1：新控件追加到末尾而不是插在中间，保证旧多人工作流 widgets_values 索引零迁移。
         opt["背景融合"] = (BLEND_MODES, {"default": BLEND_AUTO,
                                       "tooltip": "多人画面背景无缝衔接：自动双人以上启用统一场景+羽化过渡，并追加拼接缝负面词；单人自动关闭。"})
+        # v5.4：拍摄角度追加在末尾，旧工作流 widgets_values 索引零迁移。
+        opt["拍摄角度"] = (_angle_names(), {"default": ANGLE_AUTO,
+                                        "tooltip": "整幅画面的机位/视角：正面/左右侧面/俯拍/仰拍/过肩等；选后全员按该角度生成。"})
         return {"required": req, "optional": opt}
 
     RETURN_TYPES = ("STRING", "STRING", "STRING", "STRING")
@@ -1655,7 +1723,7 @@ class GuzhuangGroupPrompt:
     def generate(self, 画面人数=2, 场景关键词="", 风格=STYLE_WRITE, 景别="全身",
                  构图=GROUP_LAYOUT_AUTO, 衔接动作=GROUP_LINK_AUTO, 衔接种子=0,
                  布光=LIGHT_AUTO, 细节程度="详细", 输出语言="中英双语",
-                 背景融合=BLEND_AUTO,
+                 背景融合=BLEND_AUTO, 拍摄角度=ANGLE_AUTO,
                  追加中文="", 追加英文="", 追加负面词="", **kwargs):
         manual = kwargs.get("多人场景预览（可修改）", kwargs.get("多人场景预览", "")) or ""
         characters = []
@@ -1671,6 +1739,7 @@ class GuzhuangGroupPrompt:
             layout=构图, link=衔接动作, link_seed=衔接种子,
             characters=characters, extra_cn=追加中文, extra_en=追加英文,
             negative_extra=追加负面词, manual_cn=manual, blend=背景融合,
+            angle=拍摄角度,
         )
         return (res["positive_cn"], res["positive_en"], res["negative"], res["info"])
 
@@ -1707,6 +1776,9 @@ class GuzhuangVideoPrompt:
                 "输出语言": (LANGS, {"default": "中英双语", "advanced": True}),
                 "视频追加词": ("STRING", {"multiline": True, "default": ""}),
                 "视频负面词": ("STRING", {"multiline": True, "default": ""}),
+                # v5.4：拍摄角度追加在末尾，旧工作流 widgets_values 索引零迁移。
+                "拍摄角度": (_angle_names(), {"default": ANGLE_AUTO,
+                                          "tooltip": "机位/人物朝向基底：正面/左右侧面/俯拍/仰拍等；选后人物按该角度生成，叠加在视频动态之上。"}),
             },
         }
 
@@ -1720,12 +1792,12 @@ class GuzhuangVideoPrompt:
                  视频时长="8 秒",
                  预设角色=AUTO_PRESET, 时代分类=ERA_AUTO, 脸型=FACE_AUTO,
                  布光=LIGHT_AUTO, 服饰元素="", 输出语言="中英双语",
-                 视频追加词="", 视频负面词="", **kwargs):
+                 视频追加词="", 视频负面词="", 拍摄角度=ANGLE_AUTO, **kwargs):
         # 预览控件名含全角括号，不能作形参，统一从 kwargs 取
         manual = kwargs.get("视频预览（可修改）", kwargs.get("视频预览", "")) or ""
         base = build_prompt(
             keywords=关键词, era=时代分类, preset=预设角色, face=脸型, light=布光,
-            elements=服饰元素, output_lang=输出语言, seed=0,
+            elements=服饰元素, output_lang=输出语言, seed=0, angle=拍摄角度,
         )
         v = build_video_prompt(
             base_cn=base["positive_cn"], base_en=base["positive_en"],
@@ -1738,6 +1810,7 @@ class GuzhuangVideoPrompt:
             "template": v.get("template", ""), "camera": v.get("camera", ""),
             "motion": v.get("motion", ""), "duration": v.get("duration", ""),
             "preset": base.get("preset", ""), "keywords": 关键词,
+            "angle": base.get("angle", ""),
         }
         info_s = json.dumps(info, ensure_ascii=False)
         vcn, ven = v["video_cn"], v["video_en"]
@@ -1782,6 +1855,13 @@ def build_meta():
         "element_modes": ELEMENT_MODES,
         "element_categories": {o.get("name", k): [it.get("name", "") for it in o.get("items", [])]
                                for k, o in d.get("elements", {}).items()},
+        # v5.4 拍摄角度元数据
+        "angle_auto": ANGLE_AUTO,
+        "angles": _angle_names(),
+        "angle_categories": d.get("angle_categories", []),
+        "angle_by_category": {c: [n for n, o in d.get("angle_mods", {}).items()
+                                  if o.get("category") == c]
+                              for c in d.get("angle_categories", [])},
         # v4.2 视频模块元数据
         "video_auto": VIDEO_AUTO,
         "video_output_none": VIDEO_OUTPUT_NONE,
@@ -1838,6 +1918,7 @@ def _register_routes(routes=None):
             element_mode=data.get("组合模式", data.get("element_mode", ELEMENT_MODE_MIX)) or ELEMENT_MODE_MIX,
             element_random_count=data.get("随机数量", data.get("element_random_count", 3)) or 3,
             seed=data.get("随机种子", data.get("seed", 0)) or 0,
+            angle=data.get("拍摄角度", data.get("angle", ANGLE_AUTO)) or ANGLE_AUTO,
             video_output=data.get("视频输出", data.get("video_output", VIDEO_AUTO)) or VIDEO_AUTO,
             video_template=data.get("视频模板", data.get("video_template", VIDEO_AUTO)) or VIDEO_AUTO,
             video_camera=data.get("运镜", data.get("video_camera", CAMERA_AUTO)) or CAMERA_AUTO,
@@ -1880,6 +1961,7 @@ def _register_routes(routes=None):
             negative_extra=data.get("追加负面词", data.get("negative_extra", "")) or "",
             manual_cn=data.get("多人场景预览（可修改）", data.get("manual_cn", "")) or "",
             blend=data.get("背景融合", data.get("blend", BLEND_AUTO)) or BLEND_AUTO,
+            angle=data.get("拍摄角度", data.get("angle", ANGLE_AUTO)) or ANGLE_AUTO,
         )
         return web.json_response(res)
 

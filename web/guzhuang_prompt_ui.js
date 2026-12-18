@@ -23,6 +23,7 @@ const CLASS_GROUP = "GuzhuangGroupPrompt";
 const AUTO = "自动（按关键词匹配）";
 const CAM_AUTO = "自动（按模板）";
 const ELEMENT_AUTO = "未选择";
+const ANGLE_AUTO = "自动（不指定）";  // v11.9 拍摄角度默认项
 const LINK_AUTO = "随机（按种子）";
 const LAYOUT_AUTO = "自动（按人数）";
 const GROUP_MAX = 16;  // v7.2：人数上限 6->16
@@ -42,6 +43,8 @@ function wallGroups(cls, node) {
       { title: "预设角色", widget: "预设角色" },
       { title: "风格", widget: "风格" },
       { title: "景别", widget: "景别" },
+      // v11.9：拍摄角度标签墙分组（正面/左右侧/俯拍/仰拍/过肩等）
+      { title: "拍摄角度", widget: "拍摄角度" },
       { title: "布光", widget: "布光" },
       { title: "脸型", widget: "脸型" },
       { title: "输出语言", widget: "输出语言" },
@@ -53,6 +56,8 @@ function wallGroups(cls, node) {
     return [
       { title: "视频模板", widget: "视频模板" },
       { title: "运镜", widget: "运镜" },
+      // v11.9：拍摄角度标签墙分组（视频人物/机位朝向基底）
+      { title: "拍摄角度", widget: "拍摄角度" },
       { title: "视频动作", widget: "视频动作" },
       { title: "视频时长", widget: "视频时长" },
       { title: "预设角色", widget: "预设角色" },
@@ -72,6 +77,8 @@ function wallGroups(cls, node) {
     { title: "衔接动作", widget: "衔接动作" },
     { title: "风格", widget: "风格" },
     { title: "景别", widget: "景别" },
+    // v11.9：拍摄角度标签墙分组（作用于整幅画面的机位/视角）
+    { title: "拍摄角度", widget: "拍摄角度" },
     { title: "布光", widget: "布光" },
     { title: "输出语言", widget: "输出语言" },
     { title: "背景融合", widget: "背景融合" },
@@ -257,6 +264,7 @@ function collectPhoto(node) {
     组合模式: val(node, "组合模式", "多类融合（每类一款）"),
     随机数量: val(node, "随机数量", 3),
     随机种子: val(node, "随机种子", 0),
+    拍摄角度: val(node, "拍摄角度", ANGLE_AUTO),
     追加中文: val(node, "追加中文", ""),
     追加英文: val(node, "追加英文", ""),
     追加负面词: val(node, "追加负面词", ""),
@@ -278,6 +286,7 @@ function collectVideo(node) {
     输出语言: val(node, "输出语言", "中英双语"),
     视频追加词: val(node, "视频追加词", ""),
     视频负面词: val(node, "视频负面词", ""),
+    拍摄角度: val(node, "拍摄角度", ANGLE_AUTO),
     视频输出: AUTO,
     "提示词预览（可修改）": "",
   };
@@ -295,6 +304,7 @@ function collectGroup(node) {
     细节程度: val(node, "细节程度", "详细"),
     输出语言: val(node, "输出语言", "中英双语"),
     背景融合: val(node, "背景融合", "自动（双人以上启用）"),
+    拍摄角度: val(node, "拍摄角度", ANGLE_AUTO),
     追加中文: val(node, "追加中文", ""),
     追加英文: val(node, "追加英文", ""),
     追加负面词: val(node, "追加负面词", ""),
@@ -1199,7 +1209,7 @@ function renderWall(node) {
   root.appendChild(panel);
 
   var vtag = document.createElement("div");
-  vtag.textContent = "分类标签 v11.8 · 换角色重置元素残留 · 元素分类默认未选择 · 角色造型前置 · 脸预设归入脸型";
+  vtag.textContent = "分类标签 v11.9 · 新增拍摄角度(正面/侧/俯/仰) · 换角色重置元素残留 · 角色造型前置";
   vtag.style.cssText = "font-size:10px;color:#7fb3ff;font-weight:bold;margin:0 0 4px 1px;";
   panel.appendChild(vtag);
 
@@ -1581,7 +1591,7 @@ function boot(node, cls) {
 }
 
 app.registerExtension({
-  name: "GuzhuangPrompt.TagWall.v113",
+  name: "GuzhuangPrompt.TagWall.v119",
   nodeCreated(node) {
     var cls = node && (node.comfyClass || node.type);
     if (cls !== CLASS_PHOTO && cls !== CLASS_VIDEO && cls !== CLASS_GROUP) return;
