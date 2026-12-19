@@ -301,3 +301,14 @@ style_data.json 升 v4.1：新增 3 个此前空白的品类、共 26 款，原 
 - **校验**：py_compile + ESM(node --check) 通过；test_angles.py 全过——22 角度中英注入、默认不注入、关键词别名匹配(正面/俯瞰/荷兰角)、显式优先、手改优先、三节点 generate 端到端、控件末尾追加(工作流兼容)、meta 接口。
 - **生效**：改了后端 py + 数据 json + 前端 js → 绘世「终止进程→一键启动」重启 + 浏览器 Ctrl+F5（后端 `_DATA` 进程缓存需重启才会加载新角度词库）。
 - 备份：style_data.json.bak_v50_angle、guzhuang_nodes.py.bak_v54、web/guzhuang_prompt_ui.js.bak_v119。F 盘未碰。
+
+## 前端 v11.10（2026-12-19）：修复新版 ComfyUI 报 "Value not in list: ''" 导致节点被跳过
+- **现象**：把节点接入工作流后运行，报 `Value not in list: 时代分类: '' / 景别: '' / 预设角色: '' / 拍摄角度: '' not in [...]`，`Output will be ignored`；用户反馈"选了拍摄角度和服饰元素都不起作用"。
+- **根因**：新版 ComfyUI（0.49.1）在出图前严格校验 COMBO 控件当前值必须在选项列表内。标签墙的"再次点选取消 / 一键清空 / 删除 chip"逻辑曾把这些控件写成空串 `""`；旧工作流里也可能已存了空串。空串不在合法列表 → validate_prompt 失败 → 整个节点被跳过 → 角度/元素的设置自然不生效。**不是角度/元素功能本身坏了**。
+- **修复（只改 web/guzhuang_prompt_ui.js，备份 .bak_v1110）**：
+  - 新增 `COMBO_DEFAULTS` 精确默认值表（景别/细节程度/视频时长等默认值≠列表首项，不能简单取首项）+ `comboDefault(w)` + `sanitizeCombos(node)`：扫描所有 COMBO，空串/非法值静默回填合法默认；
+  - 挂两个入口：①`boot()` 节点加载后立刻清洗（修复已存空串的旧工作流）；②`refresh()` 开头兜底（运行/刷新前保证合法）；
+  - 源头封堵：`removeKeywordTag` / `clearAllKeywords` / `appendHBar` 三处"取消选择写空串"改为 COMBO 回填合法默认、STRING 仍清空。
+  - 版本水印/注册名升级 v11.10。
+- **校验**：ESM `node --check` 通过；`test_combo_sanitize.cjs` 13 断言全过（报错四控件回填、默认值≠首项边界、非法值回填、合法值不动、STRING/INT 不碰、多人人物预设、comboDefault 非COMBO返回null）。
+- **生效**：只改前端 JS → 浏览器 **Ctrl+F5** 即可，无需重启 ComfyUI。加载后节点会自动把空串修成合法值，再选角度/元素即可正常生效。

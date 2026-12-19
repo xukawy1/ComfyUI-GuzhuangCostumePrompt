@@ -4,7 +4,7 @@
 
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-custom__node-blue.svg)](https://github.com/comfyanonymous/ComfyUI)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.4%20%2F%20frontend%20v11.9-green.svg)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.4%20%2F%20frontend%20v11.10-green.svg)](docs/CHANGELOG.md)
 
 中文文档 · 面向 AI 古装写真 / 短剧 / 角色设定图生成
 
@@ -83,7 +83,7 @@
 ├── seam_blend_node.py          无缝接缝融合节点
 ├── style_data.json             词库数据（81 预设 / 37 类元素 / 22 拍摄角度，数据 v5.1）
 ├── web/
-│   └── guzhuang_prompt_ui.js   前端交互扩展（v11.9）
+│   └── guzhuang_prompt_ui.js   前端交互扩展（v11.10）
 ├── test_*.py                   回归测试脚本
 ├── WorkBuddy-Skill/            配套的 WorkBuddy 提示词技能包
 │   ├── SKILL.md
@@ -95,9 +95,10 @@
 
 ## 🔄 版本
 
-当前：**后端 v5.4 / 前端 v11.9 / 数据 v5.1（81 预设 / 22 拍摄角度）**（2026-12-18）。
+当前：**后端 v5.4 / 前端 v11.10 / 数据 v5.1（81 预设 / 22 拍摄角度）**（2026-12-19）。
 
 完整版本演进见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。近期更新：
+- v11.10：修复新版 ComfyUI（0.49+）报 `Value not in list: ''` 导致节点被跳过的问题——COMBO 空串自动回填合法默认，**选拍摄角度/服饰元素不生效的根因修复**
 - v5.4 / v11.9：三节点新增「拍摄角度」标签（22 角度，选后人物按角度生成）
 - v5.3：加服饰元素时自动剥离预设原服饰，杜绝衣服重叠
 - v5.2：换角色提示词串位修复 + 角色造型前置锚点

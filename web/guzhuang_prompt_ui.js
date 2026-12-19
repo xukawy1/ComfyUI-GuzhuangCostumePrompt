@@ -146,6 +146,67 @@ function setComboValues(w, list) {
     if (Array.isArray(w.values)) w.values = list;
   } catch (e) {}
 }
+
+// ===== v11.10：COMBO 合法值清洗（修复新版 ComfyUI "Value not in list: ''"）=====
+// 新版 ComfyUI(0.49+)会在出图前严格校验 COMBO 控件的当前值必须在选项列表内。
+// 标签墙"取消选择/一键清空/删chip"曾把 COMBO 写成空串 ""，或旧工作流残留空串，
+// 导致 validate_prompt 失败 → "Output will be ignored" → 节点根本不执行
+// （表现为：选了拍摄角度/服饰元素却毫无反应）。这里统一回填为合法默认值。
+var COMBO_DEFAULTS = {
+  "时代分类": "全部时代",
+  "预设角色": "自动（按关键词匹配）",
+  "脸型": "自动",
+  "风格": "AI写实电影感（抖音爆款）",
+  "景别": "半身特写",
+  "细节程度": "详细",
+  "布光": "自动（不指定）",
+  "输出语言": "中英双语",
+  "元素分类": "未选择",
+  "组合模式": "多类融合（每类一款）",
+  "拍摄角度": "自动（不指定）",
+  "视频模板": "自动（按关键词匹配）",
+  "运镜": "自动（按模板）",
+  "视频动作": "无",
+  "视频时长": "8 秒",
+  "构图": "自动（按人数）",
+  "衔接动作": "随机（按种子）",
+  "背景融合": "自动（双人以上启用）"
+};
+// 取一个 COMBO 控件的合法默认值；非 COMBO（STRING/INT）返回 null。
+function comboDefault(w) {
+  if (!w) return null;
+  var vals = comboValues(w);
+  if (!vals.length) return null;                 // 没有选项列表 = 非 COMBO，不处理
+  var name = String(w.name || "");
+  var d = COMBO_DEFAULTS[name];
+  if (!d && /^人物\d+·预设$/.test(name)) d = "自动（按关键词匹配）";
+  if (d != null && vals.indexOf(d) >= 0) return d;  // 官方默认在列表里，用它
+  // 兜底：列表里第一个非空项（保证一定是合法值）
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i]) !== "") return vals[i];
+  }
+  return null;
+}
+// 扫描节点所有 COMBO：空串/不在列表里的值 → 静默回填合法默认。
+// 用 setSilent 避免触发 callback 引起 refresh 死循环。
+function sanitizeCombos(node) {
+  var ws = node.widgets || [];
+  for (var i = 0; i < ws.length; i++) {
+    var w = ws[i];
+    if (!w || w.name === "__标签墙__") continue;
+    var vals = comboValues(w);
+    if (!vals.length) continue;
+    var cur = w.value == null ? "" : String(w.value);
+    var ok = false;
+    for (var j = 0; j < vals.length; j++) {
+      if (String(vals[j]) === cur) { ok = true; break; }
+    }
+    if (!ok) {
+      var d = comboDefault(w);
+      if (d != null) setSilent(node, w, d);
+    }
+  }
+}
 // v11.8：换预设角色时强制清空"上一个角色遗留"的状态——
 //   预览框手改文本、服饰元素文本、元素分类（如残留的"暗黑丝袜"）。
 //   否则后端会把这些全局元素/旧文本继续套到新角色上，导致所有角色同款。
@@ -714,7 +775,8 @@ function removeKeywordTag(node, st, e) {
   if (!st || !node || !e) return;
   if (e.kind === "field") {
     var w = findWidget(node, e.widget);
-    if (w && String(w.value) === e.value) { w.value = ""; if (typeof w.callback === "function") w.callback(w.value); }
+    // v11.10：COMBO 取消选择必须回填合法默认，不能写空串（新版 ComfyUI 会拒绝执行）；STRING 仍清空。
+    if (w && String(w.value) === e.value) { var _d = comboDefault(w); w.value = _d != null ? _d : ""; if (typeof w.callback === "function") w.callback(w.value); }
   } else if (e.kind === "multi") {
     var mkey = e.ns + "|" + e.key;
     var arr = (st.multiSel && st.multiSel[mkey]) || [];
@@ -747,7 +809,8 @@ function clearAllKeywords(node, st, ns) {
     var e = entries[i];
     if (e.kind === "field") {
       var w = findWidget(node, e.widget);
-      if (w && String(w.value) === e.value) { w.value = ""; if (typeof w.callback === "function") w.callback(w.value); }
+      // v11.10：COMBO 清空回填合法默认（同上），STRING 仍清空。
+      if (w && String(w.value) === e.value) { var _d = comboDefault(w); w.value = _d != null ? _d : ""; if (typeof w.callback === "function") w.callback(w.value); }
     } else if (e.kind === "multi") {
       var mkey = e.ns + "|" + e.key;
       if (st.multiSel) st.multiSel[mkey] = [];
@@ -968,7 +1031,8 @@ function appendHBar(parent, node, st, defs, ns) {
               if (idx >= 0) parts.splice(idx, 1); else parts.push(v);
               ww.value = parts.join(" ");
             } else {
-              ww.value = (real === v) ? "" : v;
+              // v11.10：再点一次取消选择时，COMBO 回填合法默认而非空串（新版 ComfyUI 拒绝空串），STRING 仍清空。
+              ww.value = (real === v) ? (comboDefault(ww) != null ? comboDefault(ww) : "") : v;
             }
             if (typeof ww.callback === "function") ww.callback(ww.value);
           }
@@ -1209,7 +1273,7 @@ function renderWall(node) {
   root.appendChild(panel);
 
   var vtag = document.createElement("div");
-  vtag.textContent = "分类标签 v11.9 · 新增拍摄角度(正面/侧/俯/仰) · 换角色重置元素残留 · 角色造型前置";
+  vtag.textContent = "分类标签 v11.10 · 修复COMBO空串(新版ComfyUI拒绝执行) · 拍摄角度 · 换角色重置残留 · 角色造型前置";
   vtag.style.cssText = "font-size:10px;color:#7fb3ff;font-weight:bold;margin:0 0 4px 1px;";
   panel.appendChild(vtag);
 
@@ -1285,6 +1349,8 @@ function schedule(node, reason) {
 async function refresh(node, reason) {
   var st = node._gz47;
   if (!st) return;
+  // v11.10：每次刷新前兜底清洗 COMBO 空串，确保提交给 ComfyUI 的控件值始终合法。
+  try { sanitizeCombos(node); } catch (e) {}
   // v11.3：用户主动改参数/标签时(FIX 换角色不更新)——解除"手动编辑"锁，让预览框跟随新角色/参数重生成。
   //   旧代码只有 reason==="preset" 才解锁，但该 reason 在 v8.x 版本演进中已不再使用：
   //   标签墙点击走 "bar"、控件回调走 "param"。导致工作流加载时(preview旧文本≠autoValue→userEdited=true)
@@ -1407,6 +1473,9 @@ function boot(node, cls) {
     styleBoxes: [], styleScrollTops: {}, _gzSyncing: false,
   };
   node._gz47 = st;
+  // v11.10：节点加载/新建后立刻清洗 COMBO 空串——旧工作流里已存进去的 '' 会在这里
+  //   被回填成合法默认，避免 ComfyUI 0.49+ 出图前 validate_prompt 报 "Value not in list" 而跳过节点。
+  try { sanitizeCombos(node); } catch (e) {}
   makeGrowable(findWidget(node, previewName));
 
   // 保证节点宽度容得下每排多个标签
@@ -1591,7 +1660,7 @@ function boot(node, cls) {
 }
 
 app.registerExtension({
-  name: "GuzhuangPrompt.TagWall.v119",
+  name: "GuzhuangPrompt.TagWall.v1110",
   nodeCreated(node) {
     var cls = node && (node.comfyClass || node.type);
     if (cls !== CLASS_PHOTO && cls !== CLASS_VIDEO && cls !== CLASS_GROUP) return;
