@@ -4,7 +4,7 @@
 
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-custom__node-blue.svg)](https://github.com/comfyanonymous/ComfyUI)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v5.4%20%2F%20frontend%20v11.10-green.svg)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v5.6%20%2F%20frontend%20v11.10-green.svg)](docs/CHANGELOG.md)
 
 中文文档 · 面向 AI 古装写真 / 短剧 / 角色设定图生成
 
@@ -65,6 +65,10 @@
 
 图片节点按角度摆位人物；视频节点作为人物/机位基底叠加在运镜之上；多人节点作用于整幅画面（全员统一机位）。默认「自动（不指定）」不注入角度。
 
+> v5.5 起角度词**前置为提示词第一锚点**，并软化景别词里的"人物居中"冲突，换角度出图差异明显。俯拍/仰拍/顶拍建议搭配「全身」景别。
+
+选服饰元素时，v5.6 起元素词同样**前置为造型第一锚点**（紧跟角度之后），不再埋在正文尾部的修饰词里，衣服款式变化明显；服装类元素命中时自动剥离预设原服饰防重叠，发型/头饰类元素则叠加保留。
+
 ## 🛠 服饰元素组合模式
 
 - **多类融合（每类一款）**：给几个分类关键字，每类随机一款拼成一套
@@ -79,7 +83,7 @@
 ```
 .
 ├── __init__.py                 节点注册入口
-├── guzhuang_nodes.py           节点核心逻辑（后端 v5.4）
+├── guzhuang_nodes.py           节点核心逻辑（后端 v5.6）
 ├── seam_blend_node.py          无缝接缝融合节点
 ├── style_data.json             词库数据（81 预设 / 37 类元素 / 22 拍摄角度，数据 v5.1）
 ├── web/
@@ -95,9 +99,11 @@
 
 ## 🔄 版本
 
-当前：**后端 v5.4 / 前端 v11.10 / 数据 v5.1（81 预设 / 22 拍摄角度）**（2026-12-19）。
+当前：**后端 v5.6 / 前端 v11.10 / 数据 v5.1（81 预设 / 22 拍摄角度）**（2026-12-20）。
 
 完整版本演进见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。近期更新：
+- v5.6：修复"元素服饰提示词效果不明显"——元素词前置为造型第一锚点，去掉元信息前缀，防重叠 strip 逻辑保持（需重启 ComfyUI）
+- v5.5：修复"换角度出图变化不大"——角度词前置为构图第一锚点，软化景别"人物居中"冲突（需重启 ComfyUI）
 - v11.10：修复新版 ComfyUI（0.49+）报 `Value not in list: ''` 导致节点被跳过的问题——COMBO 空串自动回填合法默认，**选拍摄角度/服饰元素不生效的根因修复**
 - v5.4 / v11.9：三节点新增「拍摄角度」标签（22 角度，选后人物按角度生成）
 - v5.3：加服饰元素时自动剥离预设原服饰，杜绝衣服重叠

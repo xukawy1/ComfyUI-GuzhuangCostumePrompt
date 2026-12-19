@@ -870,6 +870,16 @@ def _angle_prompt_parts(angle=ANGLE_AUTO, keywords=""):
     return cn, en, key
 
 
+def _shot_with_angle(shot_cn, shot_en, angle_key):
+    """v5.5：明确拍摄角度时，软化景别词里与机位冲突的"居中/正面"暗示，
+    让构图服从already前置的拍摄角度锚点。无角度时原样返回。"""
+    if not angle_key:
+        return shot_cn, shot_en
+    cn = (shot_cn or "").replace("人物居中", "构图严格服从上述拍摄角度")
+    en = (shot_en or "").replace("subject centred", "framing strictly following the camera angle above")
+    return cn, en
+
+
 def _match_elements(elements_text="", classify="", mode=ELEMENT_MODE_MIX, random_count=3, seed=0):
     """把「服饰元素」关键字 + 可选「元素分类」解析成命中项列表。
     返回 dict: selected=[(分类名, {name,cn,en}), ...], categories=[分类名...], mode, count, seed。
@@ -975,6 +985,29 @@ def _element_prompt_parts(elem):
     lead_cn = "服饰元素（%s，共%d款）：" % (mode, len(names))
     lead_en = "Outfit elements (%s, %d items): " % (mode, len(names))
     return lead_cn + "；".join(cn) + "。", lead_en + " ".join(en), names
+
+
+def _element_anchor_parts(elem):
+    """v5.6：把命中的服饰元素压成前置「造型元素锚点」——去掉元信息前缀
+    （"服饰元素（融合，共N款）："），只保留款式名+描述，避免元信息稀释权重。
+    返回 (cn, en)；未命中返回空串。元素本身很详细（每款70~150字），多款时
+    锚点会较长，因此措辞仍强调"以本段服装造型为准"以对抗后文稀释。"""
+    if not elem or not elem.get("selected"):
+        return "", ""
+    cn_items, en_items = [], []
+    for cat, it in elem["selected"]:
+        nm = it.get("name", "")
+        c = (it.get("cn", "") or "").strip().rstrip("。；， ")
+        e = (it.get("en", "") or "").strip().rstrip(". ")
+        if c:
+            cn_items.append((nm + "：" + c) if nm else c)
+        if e:
+            en_items.append(e)
+    if not cn_items:
+        return "", ""
+    cn = "；".join(cn_items) + "。"
+    en = " ".join(en_items) + "."
+    return cn, en
 
 
 # ---------- v4.2 视频提示词模块 ----------
@@ -1152,6 +1185,8 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
     # v4.0 服饰元素匹配（多分类/融合/随机），独立于预设
     elem = _match_elements(elements, element_classify, element_mode, element_random_count, seed)
     elem_cn, elem_en, elem_names = _element_prompt_parts(elem)
+    # v5.6：元素服饰前置锚点——去掉元信息前缀，只留款式名+描述，提到正文之前
+    elem_anchor_cn, elem_anchor_en = _element_anchor_parts(elem)
 
     # v5.4 拍摄角度：显式控件优先，其次关键词别名匹配
     angle_cn, angle_en, angle_key = _angle_prompt_parts(angle, keywords)
@@ -1210,10 +1245,21 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
     # v5.2：角色专属造型前置——把本预设的发型/头饰/服饰/配饰提到最前作为强锚点，
     #   再接完整正文；脸型预设(face_obj)会 scrub 面部，前置块与其一致照常生成。
     focus_cn = _role_focus_cn(p, strip_outfit=_hit_outfit)
-    cn_parts = [prefix_cn + focus_cn + base_cn + "。"]
-    mods_cn = []
+    # v5.5：角度前置为构图第一锚点。旧版把角度塞在 mods 末尾（倒数第二句），前面压着数百字
+    #   容貌/服饰描述，后面紧跟"半身特写镜头，人物居中"把构图拉回标准正面 → 换角度出图几乎不变。
+    cn_parts = [prefix_cn]
     if angle_cn:
-        mods_cn.append("拍摄角度：" + angle_cn)
+        cn_parts.append("【拍摄角度·构图基准·最高优先级】" + angle_cn
+                        + "；人物朝向、镜头机位与视线严格服从该角度，全画面构图以此为准，不受其他正面描述影响。")
+    # v5.6：元素服饰前置为造型锚点（紧跟角度之后、角色正文之前）。
+    #   _hit_outfit 时预设原服饰已被 strip，此段是唯一服装来源，必须前置；
+    #   发型/头饰类元素作为叠加锚点前置同样能提升权重，不与预设冲突。
+    if elem_anchor_cn:
+        cn_parts.append("【服饰元素·本角色专属造型·最高优先级】" + elem_anchor_cn
+                        + "；全身服装造型严格以本段为准，勿套用预设默认服饰或其他角色服装。")
+    cn_parts.append(focus_cn + base_cn + "。")
+    mods_cn = []
+    # v5.5：角度已前置，不再进 mods（重复出现会稀释权重）
     if face_obj:
         mods_cn.append("脸型：" + face_obj["cn"])
     if m["color"]:
@@ -1232,21 +1278,29 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
         mods_cn.append("身材：" + d["body_mods"][m["body"]])
     if light_key:
         mods_cn.append("布光：" + d["light_mods"][light_key]["cn"])
-    if elem_cn:
-        mods_cn.append(elem_cn.strip().strip("。"))
+    # v5.6：elem_cn 已前置为造型锚点，不再进 mods（重复出现会稀释权重）
     if extra_cn and extra_cn.strip():
         mods_cn.append(extra_cn.strip().strip("。"))
     if mods_cn:
         cn_parts.append("；".join(mods_cn) + "。")
-    cn_parts.append(shot_cn + "，")
+    # v5.5：景别词与拍摄角度协调（去掉"人物居中"这类把构图拉回正面的暗示）
+    shot_cn_a, _ = _shot_with_angle(shot_cn, shot_en, angle_key)
+    cn_parts.append(shot_cn_a + "，")
     cn_parts.append(qual_cn)
     auto_cn = "".join(cn_parts)
 
     # English
-    en_parts = [prefix_en + base_en + "."]
-    mods_en = []
+    en_parts = [prefix_en]
     if angle_en:
-        mods_en.append("camera angle: " + angle_en)
+        en_parts.append("[Camera angle / composition - PRIMARY, override other framing cues]: " + angle_en
+                        + ". The subject orientation, camera position and gaze MUST strictly follow this angle across the entire frame, overriding any other frontal-facing descriptions.")
+    # v5.6：元素服饰前置为造型锚点（紧跟角度之后、角色正文之前）
+    if elem_anchor_en:
+        en_parts.append("[Costume elements - PRIMARY, this character's signature outfit]: " + elem_anchor_en
+                        + " The entire outfit MUST strictly follow these costume elements, never default to the preset clothing or another character's attire.")
+    en_parts.append(base_en + ".")
+    mods_en = []
+    # v5.5：角度已前置，不再进 mods（重复出现会稀释权重）
     if face_obj:
         mods_en.append("face shape: " + face_obj["en"])
     if m["color"]:
@@ -1266,13 +1320,14 @@ def build_prompt(keywords="", era=ERA_AUTO, preset=AUTO_PRESET, face=FACE_AUTO,
         mods_en.append("figure: " + BODY_EN.get(m["body"], ""))
     if light_key:
         mods_en.append("lighting: " + d["light_mods"][light_key]["en"])
-    if elem_en:
-        mods_en.append(elem_en.strip().strip("."))
+    # v5.6：elem_en 已前置为造型锚点，不再进 mods（重复出现会稀释权重）
     if extra_en and extra_en.strip():
         mods_en.append(extra_en.strip().strip("."))
     if mods_en:
         en_parts.append(" ".join(x for x in mods_en if x) + ".")
-    en_parts.append(shot_en[:1].upper() + shot_en[1:] + ",")
+    # v5.5：景别词与拍摄角度协调（去掉"subject centred"这类把构图拉回正面的暗示）
+    _, shot_en_a = _shot_with_angle(shot_cn, shot_en, angle_key)
+    en_parts.append(shot_en_a[:1].upper() + shot_en_a[1:] + ",")
     en_parts.append(qual_en)
     positive_en = " ".join(en_parts)
 
@@ -1419,6 +1474,8 @@ def _single_character_desc(idx, preset, keywords, elements, light, seed):
     # 该角色的服饰元素（复用全局元素匹配器）
     elem = _match_elements(elements or "", "", ELEMENT_MODE_MIX, 3, seed + idx if seed else 0)
     elem_cn, elem_en, elem_names = _element_prompt_parts(elem)
+    # v5.6：元素服饰前置锚点（去掉元信息前缀）
+    elem_anchor_cn, elem_anchor_en = _element_anchor_parts(elem)
     # v9.0：命中服装类元素时删掉预设自带服饰句，避免衣服重复（发型/头饰类不删）
     # v5.3：传入 preset 做 costume 片段级兜底删除
     base_cn, base_en = _strip_preset_outfit(base_cn, base_en, elem, p)
@@ -1436,12 +1493,18 @@ def _single_character_desc(idx, preset, keywords, elements, light, seed):
     if light and light != LIGHT_AUTO and light in d.get("light_mods", {}):
         mods_cn.append("布光：" + d["light_mods"][light]["cn"])
         mods_en.append("lighting: " + d["light_mods"][light]["en"])
-    if elem_cn:
-        mods_cn.append(elem_cn.strip().strip("。"))
-        mods_en.append(elem_en.strip().strip("."))
+    # v5.6：elem 已前置为造型锚点，不再进 mods（重复出现会稀释权重）
 
-    cn = base_cn + ("；" + "；".join(mods_cn) + "。" if mods_cn else "。")
-    en = base_en + (" " + " ".join(x for x in mods_en if x) + "." if mods_en else ".")
+    # v5.6：元素服饰锚点前置到该角色描述最前（strip 后是唯一服装来源）
+    anchor_cn = anchor_en = ""
+    if elem_anchor_cn:
+        anchor_cn = "【服饰元素·本角色专属造型·最高优先级】" + elem_anchor_cn \
+                    + "；全身服装造型严格以本段为准，勿套用预设默认服饰或其他角色服装。"
+        anchor_en = "[Costume elements - PRIMARY, this character's signature outfit]: " + elem_anchor_en \
+                    + " The entire outfit MUST strictly follow these costume elements, never default to the preset clothing or another character's attire."
+
+    cn = anchor_cn + base_cn + ("；" + "；".join(mods_cn) + "。" if mods_cn else "。")
+    en = anchor_en + base_en + (" " + " ".join(x for x in mods_en if x) + "." if mods_en else ".")
     return {
         "cn": cn, "en": en, "preset": p["name"], "matched": matched,
         "source": source, "elements": elem_names, "keywords": keywords or "",
@@ -1558,9 +1621,12 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
                       "另一人物", "前景人物", "背景人物", "陪衬人物", "远景人物"]
         _label_sets_cn[count] = [_extra_pos[i % len(_extra_pos)] for i in range(count)]
     label_cn = _label_sets_cn.get(count, ["人物%d" % (i + 1) for i in range(count)])
-    cn_parts = [prefix_cn + head_cn + "，" + (blend_cn + "，" if blend_cn else "") + (layout_cn + "，" if layout_cn else "")]
+    # v5.5：角度提到多人构图说明之前，作为全画面第一锚点（旧版在构图说明之后，权重被压低）。
+    cn_parts = [prefix_cn]
     if angle_cn:
-        cn_parts.append("拍摄角度：" + angle_cn + "。")
+        cn_parts.append("【拍摄角度·构图基准·最高优先级】" + angle_cn
+                        + "；全体人物朝向、镜头机位与视线严格服从该角度，全画面构图以此为准。")
+    cn_parts.append(head_cn + "，" + (blend_cn + "，" if blend_cn else "") + (layout_cn + "，" if layout_cn else ""))
     seg_cn = []
     for i, ch in enumerate(chars):
         lbl = label_cn[i] if i < len(label_cn) else ("人物%d" % (i + 1))
@@ -1571,7 +1637,8 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
     cn_parts.append("；".join(seg_cn) + "。")
     if extra_cn and extra_cn.strip():
         cn_parts.append(extra_cn.strip().strip("。") + "。")
-    cn_parts.append(shot_cn + "，")
+    shot_cn_a, _ = _shot_with_angle(shot_cn, shot_en, angle_key)
+    cn_parts.append(shot_cn_a + "，")
     cn_parts.append(qual_cn)
     auto_cn = "".join(cn_parts)
 
@@ -1592,9 +1659,12 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
                          "the supporting figure", "the distant figure"]
         _label_sets_en[count] = [_extra_pos_en[i % len(_extra_pos_en)] for i in range(count)]
     label_en = _label_sets_en.get(count, ["figure %d" % (i + 1) for i in range(count)])
-    en_parts = [prefix_en + head_en + " " + (blend_en + ", " if blend_en else "") + (layout_en + ", " if layout_en else "")]
+    # v5.5：角度提到多人构图说明之前，作为全画面第一锚点。
+    en_parts = [prefix_en]
     if angle_en:
-        en_parts.append("Camera angle: " + angle_en + ".")
+        en_parts.append("[Camera angle / composition - PRIMARY, override other framing cues]: " + angle_en
+                        + ". All figures' orientation, camera position and gaze MUST strictly follow this angle across the entire frame.")
+    en_parts.append(head_en + " " + (blend_en + ", " if blend_en else "") + (layout_en + ", " if layout_en else ""))
     seg_en = []
     for i, ch in enumerate(chars):
         lbl = label_en[i] if i < len(label_en) else ("figure %d" % (i + 1))
@@ -1605,7 +1675,8 @@ def build_group_prompt(count=2, keywords="", style=STYLE_WRITE, shot="全身",
     en_parts.append("; ".join(seg_en) + ".")
     if extra_en and extra_en.strip():
         en_parts.append(extra_en.strip().strip(".") + ".")
-    en_parts.append(shot_en[:1].upper() + shot_en[1:] + ", ")
+    _, shot_en_a = _shot_with_angle(shot_cn, shot_en, angle_key)
+    en_parts.append(shot_en_a[:1].upper() + shot_en_a[1:] + ", ")
     en_parts.append(qual_en)
     positive_en = " ".join(en_parts)
 
